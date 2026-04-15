@@ -5,6 +5,16 @@ import { friendsApi } from './api.js';
 import { chatApi } from '../chat/api.js';
 import Avatar from './Avatar.jsx';
 
+function isValidAvatarUrl(value) {
+  if (!value) return true;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export default function ProfileModal({ user, isMe, onClose, onUpdated }) {
   const [editing, setEditing] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl || '');
@@ -15,12 +25,24 @@ export default function ProfileModal({ user, isMe, onClose, onUpdated }) {
   const navigate = useNavigate();
 
   async function save() {
+    const nextAvatarUrl = avatarUrl.trim();
+    const nextStatusMessage = statusMessage.trim();
+
+    if (!isValidAvatarUrl(nextAvatarUrl)) {
+      setError('Avatar URL must start with http:// or https://');
+      return;
+    }
+    if (nextStatusMessage.length > 80) {
+      setError('Status message must be 80 characters or less');
+      return;
+    }
+
     setSaving(true);
     setError('');
     try {
       const { user: updated } = await friendsApi.updateProfile({
-        avatarUrl,
-        statusMessage,
+        avatarUrl: nextAvatarUrl,
+        statusMessage: nextStatusMessage,
       });
       setMe(updated);
       onUpdated?.(updated);
@@ -64,9 +86,7 @@ export default function ProfileModal({ user, isMe, onClose, onUpdated }) {
               {user.statusMessage || (isMe ? 'Set your status message' : 'No status message')}
             </p>
           )}
-          {user.email && (
-            <p className="text-xs text-slate-400">{user.email}</p>
-          )}
+          {user.email && <p className="text-xs text-slate-400">{user.email}</p>}
         </div>
 
         {editing && (
@@ -77,7 +97,7 @@ export default function ProfileModal({ user, isMe, onClose, onUpdated }) {
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900"
                 value={avatarUrl}
                 onChange={(e) => setAvatarUrl(e.target.value)}
-                placeholder="https://…"
+                placeholder="https://example.com/avatar.png"
               />
             </label>
             <label className="block space-y-1">
@@ -102,7 +122,7 @@ export default function ProfileModal({ user, isMe, onClose, onUpdated }) {
                   disabled={saving}
                   className="rounded-lg bg-indigo-600 py-2 font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
                 >
-                  {saving ? 'Saving…' : 'Save'}
+                  {saving ? 'Saving...' : 'Save'}
                 </button>
                 <button
                   onClick={() => setEditing(false)}

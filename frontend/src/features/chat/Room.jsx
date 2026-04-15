@@ -3,8 +3,10 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../core/store/authStore.js';
 import { useChatStore } from './store.js';
 import { chatApi } from './api.js';
+import { calendarApi } from './calendarApi.js';
 import { getSocket } from './socket.js';
 import Avatar from '../friends/Avatar.jsx';
+import RoomCalendarPanel from './RoomCalendarPanel.jsx';
 
 function formatTime(iso) {
   if (!iso) return '';
@@ -18,6 +20,10 @@ function sameMinute(a, b) {
   return Math.abs(da - db) < 60_000;
 }
 
+function sortEvents(items) {
+  return [...items].sort((a, b) => new Date(a.startAt) - new Date(b.startAt));
+}
+
 export default function Room() {
   const { roomId } = useParams();
   const navigate = useNavigate();
@@ -26,10 +32,14 @@ export default function Room() {
 
   const [messages, setMessages] = useState([]);
   const [participants, setParticipants] = useState([]);
-  const [reads, setReads] = useState({}); // userId -> lastReadAt
+  const [reads, setReads] = useState({});
   const [text, setText] = useState('');
-  const [showPanel, setShowPanel] = useState(false);
+  const [showSidebar, setShowSidebar] = useState(false);
+  const [sidebarTab, setSidebarTab] = useState('members');
   const [roomName, setRoomName] = useState('');
+  const [events, setEvents] = useState([]);
+  const [eventsLoading, setEventsLoading] = useState(true);
+  const [eventsError, setEventsError] = useState('');
   const scrollRef = useRef(null);
 
   const loadParticipants = useCallback(async () => {
@@ -37,6 +47,19 @@ export default function Room() {
       const { participants } = await chatApi.participants(roomId);
       setParticipants(participants);
     } catch {}
+  }, [roomId]);
+
+  const loadEvents = useCallback(async () => {
+    setEventsLoading(true);
+    setEventsError('');
+    try {
+      const { events } = await calendarApi.list(roomId);
+      setEvents(sortEvents(events));
+    } catch (err) {
+      setEventsError(err.message);
+    } finally {
+      setEventsLoading(false);
+    }
   }, [roomId]);
 
   useEffect(() => {
@@ -53,7 +76,6 @@ export default function Room() {
         setParticipants(partRes.participants);
         setReads(Object.fromEntries(msgRes.reads.map((r) => [r.userId, r.lastReadAt])));
         setRoomName(roomRes.room?.name || 'Room');
-        // Mark as read on entering.
         getSocket()?.emit('room:read', { roomId });
       } catch {
         if (!cancelled) navigate('/chat', { replace: true });
@@ -65,12 +87,16 @@ export default function Room() {
   }, [roomId, navigate]);
 
   useEffect(() => {
+    loadEvents();
+  }, [loadEvents]);
+
+  useEffect(() => {
     const socket = getSocket();
     if (!socket) return;
+
     const onMessage = (m) => {
       if (m.roomId === roomId) {
         setMessages((prev) => [...prev, m]);
-        // Auto-mark read if incoming message while in room.
         if (m.senderId && m.senderId !== me?.id) {
           socket.emit('room:read', { roomId });
         }
@@ -87,15 +113,37 @@ export default function Room() {
     const onRemoved = ({ roomId: rid }) => {
       if (rid === roomId) navigate('/chat', { replace: true });
     };
+    const onEventCreated = ({ event }) => {
+      if (event.roomId === roomId) {
+        setEvents((prev) => sortEvents([...prev, event]));
+      }
+    };
+    const onEventUpdated = ({ event }) => {
+      if (event.roomId === roomId) {
+        setEvents((prev) => sortEvents(prev.map((item) => (item.id === event.id ? event : item))));
+      }
+    };
+    const onEventDeleted = ({ roomId: rid, eventId }) => {
+      if (rid === roomId) {
+        setEvents((prev) => prev.filter((item) => item.id !== eventId));
+      }
+    };
+
     socket.on('message:new', onMessage);
     socket.on('room:read', onRead);
     socket.on('room:participants-changed', onPartChange);
     socket.on('room:removed', onRemoved);
+    socket.on('calendar:event-created', onEventCreated);
+    socket.on('calendar:event-updated', onEventUpdated);
+    socket.on('calendar:event-deleted', onEventDeleted);
     return () => {
       socket.off('message:new', onMessage);
       socket.off('room:read', onRead);
       socket.off('room:participants-changed', onPartChange);
       socket.off('room:removed', onRemoved);
+      socket.off('calendar:event-created', onEventCreated);
+      socket.off('calendar:event-updated', onEventUpdated);
+      socket.off('calendar:event-deleted', onEventDeleted);
     };
   }, [roomId, navigate, loadParticipants, me?.id]);
 
@@ -114,7 +162,6 @@ export default function Room() {
     return count;
   }
 
-  // Precompute grouping flags.
   const rendered = useMemo(() => {
     return messages.map((m, i) => {
       const prev = messages[i - 1];
@@ -147,6 +194,18 @@ export default function Room() {
     getSocket()?.emit('room:leave', { roomId });
   }
 
+  async function createEvent(payload) {
+    await calendarApi.create(roomId, payload);
+  }
+
+  async function updateEvent(eventId, payload) {
+    await calendarApi.update(eventId, payload);
+  }
+
+  async function deleteEvent(eventId) {
+    await calendarApi.remove(eventId);
+  }
+
   return (
     <div className="mx-auto flex h-full max-w-5xl gap-4">
       <div className="flex min-w-0 flex-1 flex-col rounded-2xl bg-white shadow-sm ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-700">
@@ -156,7 +215,7 @@ export default function Room() {
               onClick={() => navigate('/chat')}
               className="text-xs text-indigo-600 hover:underline"
             >
-              ← Rooms
+              Back to rooms
             </button>
             <h1 className="truncate text-base font-semibold text-slate-800 dark:text-slate-100">
               {roomName}
@@ -167,10 +226,22 @@ export default function Room() {
           </div>
           <div className="flex gap-2">
             <button
-              onClick={() => setShowPanel((v) => !v)}
+              onClick={() => {
+                setShowSidebar((visible) => (sidebarTab === 'members' ? !visible : true));
+                setSidebarTab('members');
+              }}
               className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700"
             >
-              {showPanel ? 'Hide' : 'Members'}
+              {showSidebar && sidebarTab === 'members' ? 'Hide members' : 'Members'}
+            </button>
+            <button
+              onClick={() => {
+                setShowSidebar((visible) => (sidebarTab === 'calendar' ? !visible : true));
+                setSidebarTab('calendar');
+              }}
+              className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              {showSidebar && sidebarTab === 'calendar' ? 'Hide calendar' : 'Calendar'}
             </button>
             <button
               onClick={leave}
@@ -219,7 +290,11 @@ export default function Room() {
                       {m.sender?.username}
                     </div>
                   )}
-                  <div className={`flex items-end gap-1 ${mine ? 'flex-row' : 'flex-row-reverse'}`}>
+                  <div
+                    className={`flex items-end gap-1 ${
+                      mine ? 'flex-row' : 'flex-row-reverse'
+                    }`}
+                  >
                     <div className="flex flex-col items-center text-[10px] leading-tight text-slate-400">
                       {unread > 0 && (
                         <span className="font-semibold text-amber-500">{unread}</span>
@@ -252,7 +327,7 @@ export default function Room() {
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Type a message…"
+            placeholder="Type a message..."
             className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 focus:border-indigo-500 focus:outline-none dark:border-slate-600 dark:bg-slate-900"
           />
           <button
@@ -265,41 +340,54 @@ export default function Room() {
         </form>
       </div>
 
-      {showPanel && (
-        <aside className="hidden w-64 shrink-0 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-700 md:block">
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            Participants
-          </h2>
-          <ul className="space-y-2">
-            {participants.map((p) => {
-              const online = onlineSet.has(p.id) || p.isOnline;
-              return (
-                <li key={p.id} className="flex items-center gap-2">
-                  <div className="relative">
-                    <Avatar user={p} size={32} />
-                    <span
-                      className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-slate-800 ${
-                        online ? 'bg-emerald-500' : 'bg-slate-300'
-                      }`}
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="truncate text-sm text-slate-800 dark:text-slate-100">
-                      {p.username}
-                      {p.id === me?.id && (
-                        <span className="ml-1 text-xs text-slate-400">(you)</span>
-                      )}
-                    </div>
-                    {p.statusMessage && (
-                      <div className="truncate text-xs text-slate-500 dark:text-slate-400">
-                        {p.statusMessage}
+      {showSidebar && (
+        <aside className="hidden w-72 shrink-0 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-700 md:block">
+          {sidebarTab === 'members' ? (
+            <>
+              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Participants
+              </h2>
+              <ul className="space-y-2">
+                {participants.map((p) => {
+                  const online = onlineSet.has(p.id) || p.isOnline;
+                  return (
+                    <li key={p.id} className="flex items-center gap-2">
+                      <div className="relative">
+                        <Avatar user={p} size={32} />
+                        <span
+                          className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-slate-800 ${
+                            online ? 'bg-emerald-500' : 'bg-slate-300'
+                          }`}
+                        />
                       </div>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm text-slate-800 dark:text-slate-100">
+                          {p.username}
+                          {p.id === me?.id && (
+                            <span className="ml-1 text-xs text-slate-400">(you)</span>
+                          )}
+                        </div>
+                        {p.statusMessage && (
+                          <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                            {p.statusMessage}
+                          </div>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          ) : (
+            <RoomCalendarPanel
+              events={events}
+              loading={eventsLoading}
+              error={eventsError}
+              onCreate={createEvent}
+              onUpdate={updateEvent}
+              onDelete={deleteEvent}
+            />
+          )}
         </aside>
       )}
     </div>

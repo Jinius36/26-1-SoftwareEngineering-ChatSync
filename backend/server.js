@@ -5,6 +5,7 @@ import cors from 'cors';
 import { Server as IOServer } from 'socket.io';
 import authRoutes from './src/routes/auth.js';
 import { chatRouter } from './src/routes/chat.js';
+import { calendarRouter } from './src/routes/calendar.js';
 import { friendsRouter } from './src/routes/friends.js';
 import { attachChatSocket } from './src/features/chat/socket.js';
 
@@ -21,6 +22,7 @@ const io = new IOServer(server, { cors: { origin: corsOrigin } });
 attachChatSocket(io);
 
 app.use('/api/chat', chatRouter(io));
+app.use('/api/calendar', calendarRouter(io));
 app.use('/api/friends', friendsRouter(io));
 
 app.use((err, _req, res, _next) => {
