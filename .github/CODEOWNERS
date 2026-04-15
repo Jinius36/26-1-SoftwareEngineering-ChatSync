@@ -1,0 +1,19 @@
+# 도메인별 자동 리뷰어 (GitHub 팀/사용자로 교체하세요)
+# 형식: <패턴> <@팀 또는 @사용자>
+
+features/auth/          @auth-team
+features/workspace/     @workspace-team
+features/channels/      @channels-team
+features/messages/      @messages-team
+features/realtime/      @realtime-team
+features/files/         @files-team
+features/search/        @search-team
+features/notifications/ @notifications-team
+features/agents/        @agents-team
+
+packages/ui/            @ui-team
+packages/db/            @db-team
+packages/events/        @db-team
+
+supabase/migrations/    @db-team
+docs/                   @all-contributors
