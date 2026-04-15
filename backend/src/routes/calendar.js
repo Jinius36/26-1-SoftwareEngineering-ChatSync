@@ -31,6 +31,21 @@ function eventRowToJson(row) {
   };
 }
 
+function findConflictingEvent(roomId, startAt, endAt, excludeId = null) {
+  return db
+    .prepare(
+      `SELECT id, title, start_at, end_at
+       FROM calendar_events
+       WHERE room_id = ?
+         AND (? IS NULL OR id != ?)
+         AND start_at < ?
+         AND end_at > ?
+       ORDER BY start_at ASC
+       LIMIT 1`
+    )
+    .get(roomId, excludeId, excludeId, endAt, startAt);
+}
+
 function validateEventInput(body) {
   const title = `${body?.title || ''}`.trim();
   const description = `${body?.description || ''}`.trim();
@@ -100,6 +115,13 @@ export function calendarRouter(io) {
 
     const id = uuid();
     const now = new Date().toISOString();
+    const conflict = findConflictingEvent(roomId, parsed.value.startAt, parsed.value.endAt);
+    if (conflict) {
+      return res.status(409).json({
+        error: `conflicts with "${conflict.title}"`,
+      });
+    }
+
     db.prepare(
       `INSERT INTO calendar_events
        (id, room_id, created_by, title, description, start_at, end_at, all_day, created_at, updated_at)
@@ -149,6 +171,18 @@ export function calendarRouter(io) {
     }
 
     const now = new Date().toISOString();
+    const conflict = findConflictingEvent(
+      current.room_id,
+      parsed.value.startAt,
+      parsed.value.endAt,
+      current.id
+    );
+    if (conflict) {
+      return res.status(409).json({
+        error: `conflicts with "${conflict.title}"`,
+      });
+    }
+
     db.prepare(
       `UPDATE calendar_events
        SET title = ?, description = ?, start_at = ?, end_at = ?, all_day = ?, updated_at = ?

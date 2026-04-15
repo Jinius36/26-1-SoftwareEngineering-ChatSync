@@ -40,6 +40,7 @@ export default function Room() {
   const [events, setEvents] = useState([]);
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState('');
+  const [calendarNotice, setCalendarNotice] = useState(null);
   const scrollRef = useRef(null);
 
   const loadParticipants = useCallback(async () => {
@@ -89,6 +90,12 @@ export default function Room() {
   useEffect(() => {
     loadEvents();
   }, [loadEvents]);
+
+  useEffect(() => {
+    if (!calendarNotice) return undefined;
+    const timer = setTimeout(() => setCalendarNotice(null), 3000);
+    return () => clearTimeout(timer);
+  }, [calendarNotice]);
 
   useEffect(() => {
     const socket = getSocket();
@@ -195,15 +202,33 @@ export default function Room() {
   }
 
   async function createEvent(payload) {
-    await calendarApi.create(roomId, payload);
+    try {
+      await calendarApi.create(roomId, payload);
+      setCalendarNotice({ type: 'success', message: 'Event created.' });
+    } catch (err) {
+      setCalendarNotice({ type: 'error', message: err.message });
+      throw err;
+    }
   }
 
   async function updateEvent(eventId, payload) {
-    await calendarApi.update(eventId, payload);
+    try {
+      await calendarApi.update(eventId, payload);
+      setCalendarNotice({ type: 'success', message: 'Event updated.' });
+    } catch (err) {
+      setCalendarNotice({ type: 'error', message: err.message });
+      throw err;
+    }
   }
 
   async function deleteEvent(eventId) {
-    await calendarApi.remove(eventId);
+    try {
+      await calendarApi.remove(eventId);
+      setCalendarNotice({ type: 'success', message: 'Event deleted.' });
+    } catch (err) {
+      setCalendarNotice({ type: 'error', message: err.message });
+      throw err;
+    }
   }
 
   return (
@@ -341,54 +366,71 @@ export default function Room() {
       </div>
 
       {showSidebar && (
-        <aside className="hidden w-72 shrink-0 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-700 md:block">
-          {sidebarTab === 'members' ? (
-            <>
-              <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                Participants
-              </h2>
-              <ul className="space-y-2">
-                {participants.map((p) => {
-                  const online = onlineSet.has(p.id) || p.isOnline;
-                  return (
-                    <li key={p.id} className="flex items-center gap-2">
-                      <div className="relative">
-                        <Avatar user={p} size={32} />
-                        <span
-                          className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-slate-800 ${
-                            online ? 'bg-emerald-500' : 'bg-slate-300'
-                          }`}
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="truncate text-sm text-slate-800 dark:text-slate-100">
-                          {p.username}
-                          {p.id === me?.id && (
-                            <span className="ml-1 text-xs text-slate-400">(you)</span>
+        <>
+          <div
+            className="fixed inset-0 z-30 bg-black/40 md:hidden"
+            onClick={() => setShowSidebar(false)}
+          />
+          <aside className="fixed inset-x-3 bottom-3 top-20 z-40 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl ring-1 ring-slate-200 dark:bg-slate-800 dark:ring-slate-700 md:static md:block md:w-72 md:shrink-0 md:rounded-2xl md:shadow-sm">
+            {sidebarTab === 'members' ? (
+              <>
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Participants
+                  </h2>
+                  <button
+                    onClick={() => setShowSidebar(false)}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700 md:hidden"
+                  >
+                    Close
+                  </button>
+                </div>
+                <ul className="space-y-2">
+                  {participants.map((p) => {
+                    const online = onlineSet.has(p.id) || p.isOnline;
+                    return (
+                      <li key={p.id} className="flex items-center gap-2">
+                        <div className="relative">
+                          <Avatar user={p} size={32} />
+                          <span
+                            className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-slate-800 ${
+                              online ? 'bg-emerald-500' : 'bg-slate-300'
+                            }`}
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate text-sm text-slate-800 dark:text-slate-100">
+                            {p.username}
+                            {p.id === me?.id && (
+                              <span className="ml-1 text-xs text-slate-400">(you)</span>
+                            )}
+                          </div>
+                          {p.statusMessage && (
+                            <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                              {p.statusMessage}
+                            </div>
                           )}
                         </div>
-                        {p.statusMessage && (
-                          <div className="truncate text-xs text-slate-500 dark:text-slate-400">
-                            {p.statusMessage}
-                          </div>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          ) : (
-            <RoomCalendarPanel
-              events={events}
-              loading={eventsLoading}
-              error={eventsError}
-              onCreate={createEvent}
-              onUpdate={updateEvent}
-              onDelete={deleteEvent}
-            />
-          )}
-        </aside>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            ) : (
+              <RoomCalendarPanel
+                events={events}
+                loading={eventsLoading}
+                error={eventsError}
+                onCreate={createEvent}
+                onUpdate={updateEvent}
+                onDelete={deleteEvent}
+                notice={calendarNotice}
+                mobile
+                onCloseMobile={() => setShowSidebar(false)}
+              />
+            )}
+          </aside>
+        </>
       )}
     </div>
   );

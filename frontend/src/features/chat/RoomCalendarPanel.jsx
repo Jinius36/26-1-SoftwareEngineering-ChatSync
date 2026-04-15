@@ -27,6 +27,12 @@ function groupKey(event) {
   return new Date(event.startAt).toISOString().slice(0, 10);
 }
 
+function startOfToday() {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return today;
+}
+
 export default function RoomCalendarPanel({
   events,
   loading,
@@ -34,20 +40,38 @@ export default function RoomCalendarPanel({
   onCreate,
   onUpdate,
   onDelete,
+  notice,
+  mobile = false,
+  onCloseMobile,
 }) {
   const me = useAuthStore((s) => s.user);
   const [editingEvent, setEditingEvent] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const [filter, setFilter] = useState('upcoming');
+
+  const filteredEvents = useMemo(() => {
+    const today = startOfToday().getTime();
+    if (filter === 'all') return events;
+    if (filter === 'past') {
+      return events.filter((event) => new Date(event.endAt).getTime() < today);
+    }
+    return events.filter((event) => new Date(event.endAt).getTime() >= today);
+  }, [events, filter]);
 
   const groups = useMemo(() => {
     const map = new Map();
-    for (const event of events) {
+    for (const event of filteredEvents) {
       const key = groupKey(event);
       if (!map.has(key)) map.set(key, []);
       map.get(key).push(event);
     }
     return [...map.entries()];
+  }, [filteredEvents]);
+
+  const upcoming = useMemo(() => {
+    const now = Date.now();
+    return events.find((event) => new Date(event.endAt).getTime() >= now) || null;
   }, [events]);
 
   async function removeEvent(eventId) {
@@ -72,11 +96,78 @@ export default function RoomCalendarPanel({
               Shared events for this room.
             </p>
           </div>
-          <button
-            onClick={() => setShowCreate(true)}
-            className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700"
+          <div className="flex items-center gap-2">
+            {mobile && (
+              <button
+                onClick={onCloseMobile}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700 md:hidden"
+              >
+                Close
+              </button>
+            )}
+            <button
+              onClick={() => setShowCreate(true)}
+              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700"
+            >
+              New event
+            </button>
+          </div>
+        </div>
+
+        {notice && (
+          <div
+            className={`rounded-xl px-3 py-2 text-sm ${
+              notice.type === 'error'
+                ? 'border border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300'
+                : 'border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300'
+            }`}
           >
-            New event
+            {notice.message}
+          </div>
+        )}
+
+        {upcoming && !loading && !error && (
+          <div className="rounded-xl bg-indigo-50 p-3 text-sm text-indigo-900 ring-1 ring-indigo-100 dark:bg-indigo-950/40 dark:text-indigo-100 dark:ring-indigo-900/60">
+            <div className="text-xs font-semibold uppercase tracking-wide text-indigo-500 dark:text-indigo-300">
+              Next up
+            </div>
+            <div className="mt-1 font-medium">{upcoming.title}</div>
+            <div className="mt-1 text-xs text-indigo-700 dark:text-indigo-200">
+              {formatEventRange(upcoming)}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setFilter('upcoming')}
+            className={`rounded-full px-3 py-1 text-xs font-medium ${
+              filter === 'upcoming'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600'
+            }`}
+          >
+            Upcoming
+          </button>
+          <button
+            onClick={() => setFilter('all')}
+            className={`rounded-full px-3 py-1 text-xs font-medium ${
+              filter === 'all'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600'
+            }`}
+          >
+            All
+          </button>
+          <button
+            onClick={() => setFilter('past')}
+            className={`rounded-full px-3 py-1 text-xs font-medium ${
+              filter === 'past'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600'
+            }`}
+          >
+            Past
           </button>
         </div>
 
@@ -92,7 +183,9 @@ export default function RoomCalendarPanel({
         )}
         {!loading && !error && groups.length === 0 && (
           <div className="rounded-xl bg-slate-50 px-3 py-6 text-center text-sm text-slate-400 dark:bg-slate-900/50">
-            No events yet. Add one to start planning in this room.
+            {filter === 'all'
+              ? 'No events yet. Add one to start planning in this room.'
+              : `No ${filter} events right now.`}
           </div>
         )}
 

@@ -35,6 +35,10 @@ export default function EventFormModal({ initialEvent, onClose, onSubmit }) {
     setEndAt(toInputValue(initialEvent?.endAt, nextAllDay));
   }, [initialEvent]);
 
+  useEffect(() => {
+    setError('');
+  }, [title, description, allDay, startAt, endAt]);
+
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
@@ -117,10 +121,29 @@ export default function EventFormModal({ initialEvent, onClose, onSubmit }) {
           <input
             type="checkbox"
             checked={allDay}
-            onChange={(e) => setAllDay(e.target.checked)}
+            onChange={(e) => {
+              const nextAllDay = e.target.checked;
+              setAllDay(nextAllDay);
+              setStartAt((current) => {
+                if (!current) return '';
+                if (nextAllDay) return current.slice(0, 10);
+                return `${current}T09:00`;
+              });
+              setEndAt((current) => {
+                if (!current) return '';
+                if (nextAllDay) return current.slice(0, 10);
+                return `${current}T10:00`;
+              });
+            }}
           />
           All-day event
         </label>
+
+        {!allDay && (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Times use your local timezone.
+          </p>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block space-y-1">
